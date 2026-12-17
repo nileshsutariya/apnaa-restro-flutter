@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'package:cookie_jar/cookie_jar.dart';
 import 'package:dio/dio.dart';
@@ -15,7 +16,7 @@ class ApiClient {
   late final Dio _dio;
   CookieJar? _cookieJar;
   bool _initialized = false;
-  bool _isRefreshing = false;
+  Completer<bool>? _refreshCompleter;
 
   VoidCallback? onUnauthorized;
   VoidCallback? onSubscriptionInactive;
@@ -76,39 +77,44 @@ class ApiClient {
               requestOptions.path.contains('/auth/signup') ||
               requestOptions.path.contains('/auth/refresh-token');
 
-          if ((status == 401 || status == 403) &&
+          if (status == 401 &&
               !isAuthEndpoint &&
               requestOptions.extra['_retry'] != true) {
             requestOptions.extra['_retry'] = true;
 
-            if (_isRefreshing) {
-              return handler.next(error);
+            bool refreshed = false;
+            if (_refreshCompleter != null) {
+              refreshed = await _refreshCompleter!.future;
+            } else {
+              _refreshCompleter = Completer<bool>();
+              try {
+                final refreshRes = await _dio.post('/auth/refresh-token');
+                if (refreshRes.statusCode == 200) {
+                  final newToken = refreshRes.data?['newAccessToken'] as String?;
+                  if (newToken != null && newToken.isNotEmpty) {
+                    await LocalStorage.saveAccessToken(newToken);
+                  }
+                  final userDetails = refreshRes.data?['userDetails'];
+                  if (userDetails is Map<String, dynamic>) {
+                    await LocalStorage.saveUserJson(userDetails);
+                  }
+                  refreshed = true;
+                }
+              } catch (_) {
+                refreshed = false;
+              } finally {
+                _refreshCompleter?.complete(refreshed);
+                _refreshCompleter = null;
+              }
             }
 
-            _isRefreshing = true;
-            try {
-              final refreshRes = await _dio.post('/auth/refresh-token');
-              if (refreshRes.statusCode == 200) {
-                final newToken = refreshRes.data?['newAccessToken'] as String?;
-                if (newToken != null && newToken.isNotEmpty) {
-                  await LocalStorage.saveAccessToken(newToken);
-                }
-                final userDetails = refreshRes.data?['userDetails'];
-                if (userDetails is Map<String, dynamic>) {
-                  await LocalStorage.saveUserJson(userDetails);
-                }
-                _isRefreshing = false;
-
-                if (newToken != null && newToken.isNotEmpty) {
-                  requestOptions.headers['Authorization'] = 'Bearer $newToken';
-                }
-                final retryResponse = await _dio.fetch(requestOptions);
-                return handler.resolve(retryResponse);
+            if (refreshed) {
+              final latestToken = LocalStorage.getAccessToken();
+              if (latestToken != null && latestToken.isNotEmpty) {
+                requestOptions.headers['Authorization'] = 'Bearer $latestToken';
               }
-            } catch (_) {
-              // Refresh failed; fall through to unauthorized handler
-            } finally {
-              _isRefreshing = false;
+              final retryResponse = await _dio.fetch(requestOptions);
+              return handler.resolve(retryResponse);
             }
 
             await clearCookies();

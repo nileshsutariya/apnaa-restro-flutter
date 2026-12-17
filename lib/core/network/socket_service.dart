@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart';
 import 'package:socket_io_client/socket_io_client.dart' as io;
 import '../config/app_config.dart';
+import '../storage/local_storage.dart';
 
 class SocketService {
   SocketService._();
@@ -29,14 +30,25 @@ class SocketService {
       return;
     }
 
-    _socket = io.io(
-      AppConfig.socketUrl,
-      io.OptionBuilder()
-          .setTransports(['websocket', 'polling'])
-          .enableAutoConnect()
-          .enableReconnection()
-          .build(),
-    );
+    final parsedUri = Uri.tryParse(AppConfig.socketUrl);
+    final origin = parsedUri != null
+        ? '${parsedUri.scheme}://${parsedUri.authority}'
+        : AppConfig.socketUrl;
+    final basePath = (parsedUri?.path ?? '').replaceAll(RegExp(r'/+$'), '');
+    final socketPath = '$basePath/socket.io/';
+    final token = LocalStorage.getAccessToken();
+
+    final builder = io.OptionBuilder()
+        .setTransports(['websocket', 'polling'])
+        .setPath(socketPath)
+        .enableAutoConnect()
+        .enableReconnection();
+
+    if (token != null && token.isNotEmpty) {
+      builder.setAuth({'token': token});
+    }
+
+    _socket = io.io(origin, builder.build());
 
     _socket!.onConnect((_) {
       _isConnected = true;
