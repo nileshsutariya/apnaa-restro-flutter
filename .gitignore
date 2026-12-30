@@ -12,3 +12,7 @@ android/.gradle/
 android/local.properties
 ios/Pods/
 ios/.symlinks/
+.idea/
+ios/Flutter/
+ios/Runner/GeneratedPluginRegistrant.h
+ios/Runner/GeneratedPluginRegistrant.m
